@@ -58,17 +58,19 @@ class Categorizer:
 
     TRANSFER_TYPES = ["转账", "群收款", "扫二维码付款"]  # money sent to a person
 
-    def __init__(self, rules=None):
-        self.rules = rules or self.RULES
+    def __init__(self, rules=None, transfer="Transfer", fallback="Other"):
+        self.rules = self.RULES if rules is None else rules  # {} is allowed: the user may delete every category
+        self.transfer = transfer  # category for money sent to a person; None = no special treatment
+        self.fallback = fallback  # category when nothing matches
 
     def classify(self, kind, merchant, item):
-        if kind in self.TRANSFER_TYPES:  # check the type first: a person's name may contain a keyword
-            return "Transfer"
         text = f"{merchant} {item}"
+        if self.transfer and kind in self.TRANSFER_TYPES:  # check the type first: a person's name may contain a keyword
+            return self.transfer
         for category, words in self.rules.items():
             if any(w in text for w in words):
                 return category
-        return "Other"
+        return self.fallback
 
     def add_to(self, df):
         df = df.copy()
@@ -147,3 +149,13 @@ class ExpenseAnalyzer:
 
     def day_detail(self, day):
         return self.df[self.df["date"] == day][["time", "merchant", "item", "category", "cny", "home"]]
+
+    def by_weekday(self):
+        """Total per weekday, Mon..Sun in order (a weekday with no spending = 0)."""
+        names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        s = self.df.groupby(self.df["time"].dt.dayofweek)["home"].sum().reindex(range(7), fill_value=0)
+        return s.set_axis(names)
+
+    def by_hour(self):
+        """Total per hour of the day, 0..23 in order (an hour with no spending = 0)."""
+        return self.df.groupby(self.df["time"].dt.hour)["home"].sum().reindex(range(24), fill_value=0)

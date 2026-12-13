@@ -27,6 +27,88 @@ if symbol[-1].isalpha():  # letter symbols like "Rp" or "CHF" need a space befor
 rate_mode = st.sidebar.radio("Exchange rate date", ["Each payment's own day", "One date for all"])
 fixed_date = st.sidebar.date_input("Rate date") if rate_mode == "One date for all" else None
 
+# One fixed color per category, shared by the monthly bars and the pie chart below.
+PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#aec7e8", "#ffbb78"]
+# Everything below is kept in session_state, so it lasts until the page is reloaded.
+rules = st.session_state.setdefault("rules", {c: list(words) for c, words in Categorizer.RULES.items()})  # category -> keywords
+fallback = "Other"  # the category for payments that match nothing: fixed, cannot be renamed or deleted
+transfer = st.session_state.setdefault("transfer", "Transfer")  # the category for money sent to a person (None = deleted)
+
+
+def rename_category(old, new):
+    st.session_state.rules = {(new if c == old else c): w for c, w in st.session_state.rules.items()}  # rebuilt so the category keeps its place and color
+    if st.session_state.transfer == old:
+        st.session_state.transfer = new
+
+
+def delete_category(name):
+    del st.session_state.rules[name]
+    if st.session_state.transfer == name:
+        st.session_state.transfer = None
+
+
+def add_category():
+    name = st.session_state.new_category.strip()
+    st.session_state.new_category = ""  # empty the box for the next one
+    if name in list(st.session_state.rules) + [fallback]:
+        st.toast("That category already exists.")
+    elif name:
+        st.session_state.rules[name] = []
+
+
+def add_keyword(name):
+    word = st.session_state[f"new_word_{name}"].strip()
+    st.session_state[f"new_word_{name}"] = ""  # empty the box for the next one
+    if word:
+        for words in st.session_state.rules.values():  # a keyword belongs to one category only, so move it
+            if word in words:
+                words.remove(word)
+        st.session_state.rules[name].append(word)
+
+
+def delete_keyword(name, word):
+    st.session_state.rules[name].remove(word)
+
+
+all_categories = list(rules) + [fallback]  # the fallback always comes last
+COLORS = {c: PALETTE[i % len(PALETTE)] for i, c in enumerate(all_categories)}  # more than 12 categories: colors repeat
+
+def name_edited(name):
+    st.session_state.edited = name  # this run happened because the name box was edited
+
+
+def name_box(where, name):
+    """A text box to rename a category. After the name is edited, ✓ (rename) and ✕ (cancel) appear on its right.
+    If anything else is done before the ✓ is pressed, the edit is dropped."""
+    key = f"name_{name}"
+    st.session_state.setdefault(key, name)
+    if st.session_state[key] != name and st.session_state.get("edited") != name:
+        st.session_state[key] = name  # put the real name back into the box (this must happen before the box is drawn)
+    name_col, ok_col, cancel_col = where.columns([5, 1, 1], vertical_alignment="center")
+    typed = name_col.text_input("Name", key=key, on_change=name_edited, args=(name,), label_visibility="collapsed").strip()
+    if typed != name:
+        if not typed or typed in all_categories:
+            where.caption("⚠ The name is empty or already used.")
+        else:
+            ok_col.button("✓", key=f"rename_{name}", help="Rename", type="tertiary", on_click=rename_category, args=(name, typed))
+        cancel_col.button("✕", key=f"cancel_{name}", help="Cancel", type="tertiary")  # does nothing itself: any other click drops the edit (see above)
+
+
+st.sidebar.header("Categories")
+for name in rules:  # new categories are added to `rules`, so they always stack above the fallback
+    with st.sidebar.expander(name):
+        name_box(st, name)
+        for word in rules[name]:
+            word_col, delete_col = st.columns([5, 1], vertical_alignment="center")
+            word_col.markdown(word)
+            delete_col.button("🗑", key=f"delete_word_{name}_{word}", help="Delete this keyword", type="tertiary", on_click=delete_keyword, args=(name, word))
+        st.text_input("Add keyword", key=f"new_word_{name}", placeholder="Add a keyword (press Enter)", on_change=add_keyword, args=(name,), label_visibility="collapsed")
+        st.button("🗑 Delete category", key=f"delete_category_{name}", on_click=delete_category, args=(name,))
+st.sidebar.text_input("Name", fallback, key="fallback_box", disabled=True, label_visibility="collapsed")  # a plain box, always last
+st.sidebar.markdown("<style>[data-testid='stSidebar'] input:disabled {color: black !important; -webkit-text-fill-color: black !important; opacity: 1 !important}</style>", unsafe_allow_html=True)  # disabled boxes are grey by default
+st.session_state.edited = None  # from here on, a run caused by anything else drops an unconfirmed edit
+st.sidebar.text_input("New category", key="new_category", placeholder="➕ New category (press Enter)", on_change=add_category, label_visibility="collapsed")
+
 def picture_guide(title, images, key):
     """A box with one picture and ◀ ▶ buttons. `key` keeps each guide's page number separate."""
     with st.expander(title, expanded=True):
@@ -51,7 +133,7 @@ if not name.endswith((".csv", ".xlsx")):
     st.error("Only .csv (Alipay) and .xlsx (WeChat) files are supported.")
     st.stop()
 df = load_alipay_csv(file) if name.endswith(".csv") else load_wechat_excel(file)
-df = Categorizer().add_to(df)
+df = Categorizer(rules, transfer=transfer, fallback=fallback).add_to(df)
 try:
     df = ExchangeRate(currency, fixed_date).add_to(df)
 except ValueError as e:  # no rate for this currency/date
@@ -139,15 +221,11 @@ st.altair_chart(
 )
 
 st.subheader("Monthly Spending")
-# One fixed color per category, shared by the monthly bars and the pie chart below.
-CATEGORIES = list(Categorizer.RULES) + ["Other"]
-COLORS = dict(zip(CATEGORIES, ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2"]))
-
 month_df = an.by_month().rename(index=str).rename_axis("month").reset_index()
 bars = alt.Chart(an.by_month_category()).mark_bar().encode(
     x=alt.X("month:N", axis=alt.Axis(labelAngle=0), title=None),  # horizontal labels
     y=alt.Y("home:Q", scale=alt.Scale(domainMin=0), title=currency),  # stacked: one colored piece per category
-    color=alt.Color("category:N", scale=alt.Scale(domain=CATEGORIES, range=list(COLORS.values())), title="Category"),
+    color=alt.Color("category:N", scale=alt.Scale(domain=all_categories, range=list(COLORS.values())), title="Category"),
 )
 month_df["label"] = [f"{symbol}{v:,.0f}" for v in month_df["home"]]  # e.g. ₩1,234,567
 totals = alt.Chart(month_df).mark_text(dy=-8).encode(  # the monthly total just above each bar
@@ -164,3 +242,25 @@ if picked:
     else:
         pie = by_category.plot.pie(autopct="%1.0f%%", ylabel="", colors=[COLORS[c] for c in by_category.index])
         st.pyplot(pie.figure, clear_figure=True)  # clear: otherwise the next pie is drawn over this one
+
+
+def spending_bar(series, title):
+    """Bar chart of a Series (label -> amount); the bars keep the Series order."""
+    data = series.rename_axis("label").reset_index(name="home")
+    return alt.Chart(data).mark_bar().encode(
+        x=alt.X("label:O", sort=list(series.index), axis=alt.Axis(labelAngle=0), title=title),
+        y=alt.Y("home:Q", title=currency),
+    )
+
+
+st.subheader("Spending Tendencies")
+picked = pick_period("tendency")
+if picked and picked.df.empty:
+    st.info("No payments in this period.")
+elif picked:
+    weekday_tab, hour_tab = st.tabs(["By weekday", "By hour"])
+    by_weekday, by_hour = picked.by_weekday(), picked.by_hour()
+    weekday_tab.altair_chart(spending_bar(by_weekday, None), width="stretch")
+    weekday_tab.caption(f"Most spending: {by_weekday.idxmax()} ({symbol}{by_weekday.max():,.0f})")
+    hour_tab.altair_chart(spending_bar(by_hour, "Hour of the day"), width="stretch")
+    hour_tab.caption(f"Most spending: {by_hour.idxmax()}:00 ({symbol}{by_hour.max():,.0f})")

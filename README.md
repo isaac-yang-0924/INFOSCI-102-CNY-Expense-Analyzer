@@ -32,7 +32,7 @@ You need [Python 3](https://www.python.org/downloads/) and an internet connectio
 1. Open a terminal in the project folder (the one that contains `app.py`):
 
    ```bash
-   cd INFOSCI-102-Final-Project
+   cd INFOSCI-102-CNY-Expense-Analyzer
    ```
 
    If you downloaded the ZIP, the folder is named `INFOSCI-102-Final-Project-main`.
