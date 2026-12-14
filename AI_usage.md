@@ -15,5 +15,6 @@ I used generative AI (Claude Code) substantially in this project.
 
 - Suggested Streamlit as the framework.
 - Helped writing code from my requests, including the Streamlit screen, the Alipay loader, and the charts.
-- Generated the fake data in `sample_data/`.
+- Helped writing complicated functions of adding and removing personal category keywords. Idea is still firmly handled by me.
+- Generated the dummy dataset in `sample_data/`.
 - Helped understanding the code in detail.

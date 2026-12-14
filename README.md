@@ -35,7 +35,7 @@ You need [Python 3](https://www.python.org/downloads/) and an internet connectio
    cd INFOSCI-102-CNY-Expense-Analyzer
    ```
 
-   If you downloaded the ZIP, the folder is named `INFOSCI-102-Final-Project-main`.
+   If you downloaded the ZIP, the folder is named `INFOSCI-102-CNY-Expense-Analyzer`.
 
 2. Install the required libraries:
 
